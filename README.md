@@ -80,7 +80,7 @@ The title shows today's input+output tokens; the menu lists per-source and per-m
 
 ## History import
 
-`python3 backfill.py` (add `--dry-run` to preview) imports past usage from local Claude Code, Codex, omp/pi and Grok Build logs. Codex reports no cost, so its cost shows as "no cost data". The menu bar plugin shows Claude Code's own all-time figure from `~/.claude/stats-cache.json` next to the unique-request count.
+`python3 backfill.py` (add `--dry-run` to preview) imports past usage from local Claude Code, Codex, omp/pi and Grok Build logs. `python3 backfill.py --gaps` also fills Claude Code requests the hub missed after it went live (the hub was down, or a session started without it); a request the hub already logged is skipped, so it is safe to rerun. For another machine's sessions, copy its `~/.claude/projects` logs over and point `TOKENHUB_CLAUDE_LOGS` at them. Codex reports no cost, so its cost shows as "no cost data". The menu bar plugin shows Claude Code's own all-time figure from `~/.claude/stats-cache.json` next to the unique-request count.
 
 ## Stats
 
