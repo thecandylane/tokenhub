@@ -5,7 +5,10 @@ and Grok Build (~/.grok/sessions/*/usage.json).
 Claude: one row per unique requestId (resumed sessions replay old lines, so raw sums overcount).
 Nothing newer than the first live hub row is imported, so live traffic is never counted twice.
 Safe to rerun: rows already imported are skipped; --rebuild deletes all imported rows first (use after pricing or logic changes).
-Usage: python3 backfill.py [--dry-run] [--rebuild]"""
+--gaps also fills requests the live hub missed after it started (it was down, or a session bypassed it); see main().
+Usage: python3 backfill.py [--dry-run] [--rebuild] [--gaps]
+Another machine's Claude logs: TOKENHUB_CLAUDE_LOGS='/path/copy/**/*.jsonl' python3 backfill.py --gaps"""
+import datetime
 import glob
 import json
 import os
@@ -15,7 +18,7 @@ import sys
 import hub
 from prices import estimate
 
-LOGS = os.path.expanduser("~/.claude/projects/**/*.jsonl")
+LOGS = os.path.expanduser(os.environ.get("TOKENHUB_CLAUDE_LOGS", "~/.claude/projects/**/*.jsonl"))  # override: another machine's copied logs
 OMP = [os.path.expanduser(f"~/.{n}/agent/sessions/**/*.jsonl") for n in ("omp", "pi")]  # pi and its omp fork share a format
 CODEX = os.path.expanduser("~/.codex/sessions/**/rollout-*.jsonl")
 GROK = os.path.expanduser("~/.grok/sessions/*/*/usage.json")
@@ -126,9 +129,27 @@ def main():
         have = {r[0] for r in c.execute("SELECT path FROM usage WHERE client='backfill'")}
         live = c.execute("SELECT MIN(ts) FROM usage WHERE client!='backfill'").fetchone()[0] or "9999"
         rows = []
+        # --gaps: also import Claude requests newer than the first live row when the hub missed them (it was down, or a
+        # session started while it was down and never went through it). A live row in the same session with the same four
+        # token counts is the same request, so it is skipped; each live row matches at most one logged request.
+        gaps = "--gaps" in sys.argv
+        settled = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M:%S")
+        seen_live = {}
+        if gaps:
+            for r in c.execute("SELECT session, input, output, cache_read, cache_write FROM usage "
+                               "WHERE client!='backfill' AND source='anthropic'"):
+                seen_live[r] = seen_live.get(r, 0) + 1
         for k, (ts, model, u, sess) in last.items():
-            if f"/backfill/{k}" in have or ts_of(ts) >= live:
+            if f"/backfill/{k}" in have:
                 continue
+            if ts_of(ts) >= live:
+                if not gaps or ts_of(ts) > settled:  # a request still streaming has partial counts and would not match its live row
+                    continue
+                key = (sess, *(u.get(x) if isinstance(u.get(x), (int, float)) else 0 for x in
+                               ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")))
+                if seen_live.get(key):
+                    seen_live[key] -= 1
+                    continue
             num = lambda key: u[key] if isinstance(u.get(key), (int, float)) else 0
             cd = u.get("output_tokens_details") or {}
             cc = u.get("cache_creation") if isinstance(u.get("cache_creation"), dict) else {}
